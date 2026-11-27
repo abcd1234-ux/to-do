@@ -1,3 +1,4 @@
+import hmac
 import html
 from datetime import date
 from uuid import uuid4
@@ -85,6 +86,20 @@ st.markdown(
         font-weight: 700;
     }
     .stFormSubmitButton > button:hover { background: #2f503a; color: white; }
+    .section-rule { border-top: 1px solid var(--line); margin: 18px 0 26px; }
+    .login-card {
+        max-width: 460px;
+        margin: 3rem auto;
+        padding: 28px;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        background: var(--cream);
+    }
+    .login-card h1 {
+        margin: 10px 0 8px;
+        font: 500 36px "Fraunces", Georgia, serif;
+    }
+    .login-copy { margin-bottom: 22px; color: var(--muted); font-size: 14px; }
 
     .task-summary {
         display: flex;
@@ -136,13 +151,54 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+try:
+    app_password = st.secrets["app_password"]
+except (FileNotFoundError, KeyError):
+    st.error("Login is not configured. Add `app_password` to Streamlit secrets to enable access.")
+    st.stop()
+
+if not isinstance(app_password, str) or not app_password:
+    st.error("The `app_password` Streamlit secret must be a non-empty string.")
+    st.stop()
+
+if "authenticated" not in st.session_state:
+    st.session_state.authenticated = False
+
+if not st.session_state.authenticated:
+    st.markdown(
+        '<div class="login-card"><div class="eyebrow">MY TASKS</div>'
+        '<h1>Welcome back.</h1><p class="login-copy">Enter the shared password to open your list.</p></div>',
+        unsafe_allow_html=True,
+    )
+    with st.form("login-form"):
+        password = st.text_input("Shared password", type="password")
+        login_submitted = st.form_submit_button("Log in", width="stretch")
+
+    if login_submitted:
+        if hmac.compare_digest(password.encode("utf-8"), app_password.encode("utf-8")):
+            st.session_state.authenticated = True
+            st.rerun()
+        else:
+            st.error("That password is not correct.")
+    st.stop()
 
 today = date.today()
-st.markdown(
-    f'<div class="topbar"><div class="brand"><span class="brand-mark">✓</span> MY TASKS</div>'
-    f'<div class="date-label">{today.strftime("%A, %B %-d")}</div></div>',
-    unsafe_allow_html=True,
-)
+brand_column, date_column, logout_column = st.columns([3, 2, 1], vertical_alignment="center")
+with brand_column:
+    st.markdown(
+        '<div class="brand"><span class="brand-mark">✓</span> MY TASKS</div>',
+        unsafe_allow_html=True,
+    )
+with date_column:
+    st.markdown(
+        f'<div class="date-label">{today.strftime("%A, %B %-d")}</div>',
+        unsafe_allow_html=True,
+    )
+with logout_column:
+    if st.button("Log out", width="stretch"):
+        st.session_state.authenticated = False
+        st.rerun()
+st.markdown('<div class="section-rule"></div>', unsafe_allow_html=True)
 
 st.markdown('<div class="eyebrow">A clear list for today</div>', unsafe_allow_html=True)
 st.markdown('<div class="hero-title">Do the next<br><span>small thing.</span></div>', unsafe_allow_html=True)
