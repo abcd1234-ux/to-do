@@ -1,9 +1,18 @@
-import hmac
 import html
+import sqlite3
 from datetime import date
-from uuid import uuid4
 
 import streamlit as st
+from task_database import (
+    DATABASE_PATH,
+    add_task as add_task_entry,
+    authenticate_user,
+    create_account,
+    delete_task,
+    get_tasks,
+    initialize_database,
+    set_task_completed,
+)
 
 
 st.set_page_config(page_title="My Tasks", page_icon="✓", layout="wide")
@@ -152,34 +161,70 @@ st.markdown(
 )
 
 try:
-    app_password = st.secrets["app_password"]
-except (FileNotFoundError, KeyError):
-    st.error("Login is not configured. Add `app_password` to Streamlit secrets to enable access.")
+    initialize_database()
+except sqlite3.Error as error:
+    st.error(f"Could not initialize the local database at {DATABASE_PATH}: {error}")
     st.stop()
 
-if not isinstance(app_password, str) or not app_password:
-    st.error("The `app_password` Streamlit secret must be a non-empty string.")
-    st.stop()
-
-if "authenticated" not in st.session_state:
-    st.session_state.authenticated = False
-
-if not st.session_state.authenticated:
+if "user_id" not in st.session_state:
     st.markdown(
         '<div class="login-card"><div class="eyebrow">MY TASKS</div>'
-        '<h1>Welcome back.</h1><p class="login-copy">Enter the shared password to open your list.</p></div>',
+        '<h1>Your own little list.</h1>'
+        '<p class="login-copy">Log in or create an account to save your own tasks.</p></div>',
         unsafe_allow_html=True,
     )
-    with st.form("login-form"):
-        password = st.text_input("Shared password", type="password")
-        login_submitted = st.form_submit_button("Log in", width="stretch")
+    login_tab, signup_tab = st.tabs(["Log in", "Create account"])
 
-    if login_submitted:
-        if hmac.compare_digest(password.encode("utf-8"), app_password.encode("utf-8")):
-            st.session_state.authenticated = True
-            st.rerun()
-        else:
-            st.error("That password is not correct.")
+    with login_tab:
+        with st.form("login-form", clear_on_submit=True):
+            login_email = st.text_input("Email", key="login-email")
+            login_password = st.text_input("Password", type="password", key="login-password")
+            login_submitted = st.form_submit_button("Log in", width="stretch")
+
+        if login_submitted:
+            try:
+                user = authenticate_user(login_email, login_password)
+            except sqlite3.Error as error:
+                st.error(f"Could not log in: {error}")
+            else:
+                if user:
+                    st.session_state["user_id"] = user["id"]
+                    st.session_state["user_email"] = user["email"]
+                    st.rerun()
+                st.error("Email or password is incorrect.")
+
+    with signup_tab:
+        with st.form("signup-form", clear_on_submit=True):
+            signup_email = st.text_input("Email", key="signup-email")
+            signup_password = st.text_input("Password", type="password", key="signup-password")
+            confirm_password = st.text_input(
+                "Confirm password",
+                type="password",
+                key="signup-confirm-password",
+            )
+            signup_submitted = st.form_submit_button("Create account", width="stretch")
+
+        if signup_submitted:
+            normalized_email = signup_email.strip().lower()
+            if not normalized_email:
+                st.error("Enter your email address.")
+            elif "@" not in normalized_email:
+                st.error("Enter a valid email address.")
+            elif len(signup_password) < 8:
+                st.error("Choose a password with at least 8 characters.")
+            elif signup_password != confirm_password:
+                st.error("The passwords do not match.")
+            else:
+                try:
+                    user_id = create_account(normalized_email, signup_password)
+                except sqlite3.Error as error:
+                    st.error(f"Could not create account: {error}")
+                else:
+                    if user_id is not None:
+                        st.session_state["user_id"] = user_id
+                        st.session_state["user_email"] = normalized_email
+                        st.rerun()
+                    st.error("An account with that email already exists.")
     st.stop()
 
 today = date.today()
@@ -196,19 +241,14 @@ with date_column:
     )
 with logout_column:
     if st.button("Log out", width="stretch"):
-        st.session_state.authenticated = False
+        st.session_state.pop("user_id", None)
+        st.session_state.pop("user_email", None)
         st.rerun()
 st.markdown('<div class="section-rule"></div>', unsafe_allow_html=True)
 
 st.markdown('<div class="eyebrow">A clear list for today</div>', unsafe_allow_html=True)
 st.markdown('<div class="hero-title">Do the next<br><span>small thing.</span></div>', unsafe_allow_html=True)
-
-if "tasks" not in st.session_state:
-    st.session_state.tasks = [
-        {"id": "starter-1", "text": "Reply to overdue email", "done": False},
-        {"id": "starter-2", "text": "Take a walk after lunch", "done": False},
-        {"id": "starter-3", "text": "Plan tomorrow's priorities", "done": True},
-    ]
+st.caption(f"Signed in as {st.session_state.get('user_email', '')}")
 
 with st.form("add-task", clear_on_submit=True):
     input_column, button_column = st.columns([5, 1], gap="small")
@@ -217,6 +257,7 @@ with st.form("add-task", clear_on_submit=True):
             "New task",
             label_visibility="collapsed",
             placeholder="What needs to get done?",
+            max_chars=200,
         )
     with button_column:
         add_task = st.form_submit_button("Add task", width="stretch")
@@ -224,13 +265,22 @@ with st.form("add-task", clear_on_submit=True):
 if add_task:
     cleaned_task = new_task.strip()
     if cleaned_task:
-        st.session_state.tasks.insert(
-            0,
-            {"id": uuid4().hex, "text": cleaned_task, "done": False},
-        )
-        st.rerun()
+        try:
+            add_task_entry(
+                st.session_state["user_id"],
+                cleaned_task,
+            )
+        except sqlite3.Error as error:
+            st.error(f"Could not add task: {error}")
+        else:
+            st.rerun()
 
-tasks = st.session_state.tasks
+try:
+    tasks = get_tasks(st.session_state["user_id"])
+except sqlite3.Error as error:
+    st.error(f"Could not load tasks: {error}")
+    st.stop()
+
 open_count = sum(not task["done"] for task in tasks)
 done_count = len(tasks) - open_count
 st.markdown(
@@ -257,10 +307,19 @@ for task in tasks:
         st.markdown(f'<div class="{text_class}">{safe_text}</div>', unsafe_allow_html=True)
     with delete_column:
         if st.button("Remove", key=f"remove-{task['id']}"):
-            st.session_state.tasks = [
-                item for item in st.session_state.tasks if item["id"] != task["id"]
-            ]
-            st.rerun()
+            try:
+                deleted = delete_task(st.session_state["user_id"], task["id"])
+            except sqlite3.Error as error:
+                st.error(f"Could not remove task: {error}")
+            else:
+                if deleted:
+                    st.rerun()
 
     if checked != task["done"]:
-        task["done"] = checked
+        try:
+            updated = set_task_completed(st.session_state["user_id"], task["id"], checked)
+        except sqlite3.Error as error:
+            st.error(f"Could not update task: {error}")
+        else:
+            if updated:
+                st.rerun()
