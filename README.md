@@ -1,6 +1,6 @@
-# Little Life Log
+# My Tasks
 
-A small Streamlit journal for saving a date, a mood, and a moment worth remembering.
+A simple Streamlit to-do list for adding, completing, and removing tasks.
 
 ## Run locally
 
